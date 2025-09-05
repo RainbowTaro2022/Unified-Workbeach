@@ -79,7 +79,7 @@ def fix_winget():
     result = subprocess.run([
         'powershell', 
         '-command', 
-        'Get-AppxPackage -allusers Microsoft.StoreForWindows10 | ForEach {Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\AppXManifest.xml"}'
+        r'Get-AppxPackage -allusers Microsoft.StoreForWindows10 | ForEach {Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\AppXManifest.xml"}'
     ])
     
     if result.returncode == 0:

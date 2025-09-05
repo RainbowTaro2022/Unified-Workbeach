@@ -69,7 +69,7 @@ class CoverageAnalyzer:
             # 运行测试
             self.logger.info("🧪 正在运行测试并收集覆盖率数据...")
             runner = unittest.TextTestRunner(verbosity=2)
-            # 确保正确运行测试并处理返回值
+            # 运行测试并确保正确处理返回值
             result = runner.run(test_suite)
             self.logger.debug(f"测试运行结果: {result}")
             
@@ -128,17 +128,15 @@ class CoverageAnalyzer:
     def _generate_text_report(self) -> Optional[str]:
         """生成文本格式报告"""
         try:
+            # 直接返回报告而不是尝试捕获stdout
             import io
-            import sys
-            old_stdout = sys.stdout
-            sys.stdout = io.StringIO()
+            from contextlib import redirect_stdout
             
-            try:
+            output = io.StringIO()
+            with redirect_stdout(output):
                 self.cov.report()
-                report_content = sys.stdout.getvalue()
-                return report_content
-            finally:
-                sys.stdout = old_stdout
+            report_content = output.getvalue()
+            return report_content
         except Exception as e:
             self.logger.error(f"❌ 生成文本报告失败: {str(e)}")
             return None
@@ -181,49 +179,57 @@ class CoverageAnalyzer:
             # 获取覆盖率数据
             self.cov.save()
             
-            # 分析数据
+            # 获取数据对象
             try:
-                analysis = self.cov.analysis()
-            except Exception as e:
-                self.logger.warning(f"⚠️ 覆盖率分析失败，尝试使用data进行分析: {str(e)}")
-                # 使用替代方法获取覆盖率数据
                 data = self.cov.get_data()
-                analysis = []
-                for filename in data.measured_files():
-                    try:
-                        covered_lines = data.lines(filename)
-                        if covered_lines:
-                            # 构造类似格式的数据
-                            analysis.append((filename, covered_lines, [], [], []))
-                    except Exception as file_e:
-                        self.logger.warning(f"⚠️ 分析文件 {filename} 时出错: {str(file_e)}")
+            except Exception as e:
+                self.logger.error(f"❌ 获取覆盖率数据失败: {str(e)}")
+                return None
             
             total_lines = 0
             covered_lines = 0
+            files_count = 0
             
-            for item in analysis:
-                if len(item) >= 2:
-                    filename, covered = item[0], item[1]
-                    # 处理不同的数据格式
-                    if isinstance(covered, list):
-                        covered_count = len(covered)
-                    else:
-                        covered_count = covered if isinstance(covered, int) else 0
-                    
-                    # 尝试获取未覆盖行数
-                    uncovered = item[2] if len(item) > 2 else []
-                    uncovered_count = len(uncovered) if isinstance(uncovered, list) else 0
-                    
-                    total_lines += covered_count + uncovered_count
-                    covered_lines += covered_count
-                
+            # 遍历所有测量的文件
+            for filename in data.measured_files():
+                try:
+                    # 获取文件的执行行
+                    executed_lines = data.lines(filename)
+                    if executed_lines:
+                        # 获取文件的可执行行（排除空行和注释）
+                        try:
+                            # 使用analysis2方法获取更准确的信息
+                            file_data = self.cov.analysis2(filename)
+                            if file_data:
+                                # file_data包含 (filename, statements, excluded, missing, contexts)
+                                statements = file_data.statements if hasattr(file_data, 'statements') else file_data[1] if len(file_data) > 1 else []
+                                missing = file_data.missing if hasattr(file_data, 'missing') else file_data[3] if len(file_data) > 3 else []
+                                
+                                # 计算总行数和覆盖行数
+                                total_file_lines = len(statements) if statements else 0
+                                missing_lines = len(missing) if missing else 0
+                                covered_file_lines = total_file_lines - missing_lines
+                                
+                                total_lines += total_file_lines
+                                covered_lines += covered_file_lines
+                                files_count += 1
+                        except Exception as file_analysis_e:
+                            # 如果analysis2失败，使用简单方法
+                            self.logger.warning(f"⚠️ 文件分析失败，使用简单方法: {str(file_analysis_e)}")
+                            covered_count = len(executed_lines)
+                            total_lines += covered_count
+                            covered_lines += covered_count
+                            files_count += 1
+                except Exception as file_e:
+                    self.logger.warning(f"⚠️ 分析文件 {filename} 时出错: {str(file_e)}")
+            
             coverage_percent = (covered_lines / total_lines * 100) if total_lines > 0 else 0
             
             return {
                 "total_lines": total_lines,
                 "covered_lines": covered_lines,
                 "coverage_percent": coverage_percent,
-                "files_count": len(analysis)
+                "files_count": files_count
             }
         except Exception as e:
             self.logger.error(f"❌ 获取覆盖率统计信息失败: {str(e)}")
